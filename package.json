@@ -1,0 +1,13 @@
+{
+  "name": "frostline-rally",
+  "version": "2.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Rally racing: four cars, four maps, AI rivals and online rooms",
+  "scripts": {
+    "start": "node server.js",
+    "online": "node server.js --online"
+  },
+  "dependencies": { "ws": "8.18.3" },
+  "engines": { "node": ">=18" }
+}

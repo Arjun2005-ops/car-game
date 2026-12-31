@@ -1,0 +1,28 @@
+import { SURF } from './maps.js';
+// All sound is synthesised; there are no audio files.
+export class Sound {
+  constructor() { this.on = true; try { this.on = localStorage.getItem('fl-mute') !== '1'; } catch {} }
+  start() {
+    if (this.c) { this.c.resume?.(); return; } const C = window.AudioContext || window.webkitAudioContext; if (!C) return; const c = this.c = new C();
+    this.out = c.createGain(); this.out.gain.value = this.on ? .8 : 0; const cp = c.createDynamicsCompressor(); cp.threshold.value = -16; cp.ratio.value = 5; this.out.connect(cp).connect(c.destination);
+    const n = c.sampleRate * 2, b = this.noise = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); let l = 0; for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; l = .97 * l + .03 * w; d[i] = w * .35 + l * 4; }
+    const loop = (type, f, q) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = c.createGain(); g.gain.value = 0; s.connect(fl).connect(g).connect(this.out); s.start(0, Math.random()); return { g, fl }; };
+    this.snow = loop('bandpass', 1100, .6); this.wind = loop('bandpass', 420, .4); this.grit = loop('lowpass', 170, .7); this.crowd = loop('bandpass', 900, 1.1);
+    this.eng = [this.engine(1), this.engine(.45), this.engine(.45)];
+  }
+  engine(level) {
+    const c = this.c, mix = c.createGain(), sh = c.createWaveShaper(), k = new Float32Array(512); for (let i = 0; i < 512; i++) { const x = i / 256 - 1; k[i] = Math.tanh(x * 2.6 + .25); } sh.curve = k;
+    const o = [['sawtooth', 1, .5], ['sawtooth', .5, .55], ['square', .25, .28], ['triangle', 1.5, .3]].map(([t, m, a]) => { const s = c.createOscillator(), g = c.createGain(); s.type = t; g.gain.value = a; s.detune.value = (Math.random() - .5) * 14; s.connect(g).connect(mix); s.start(); return [s, m]; });
+    const ns = c.createBufferSource(), ng = c.createGain(); ns.buffer = this.noise; ns.loop = true; ng.gain.value = .25; ns.connect(ng).connect(mix); ns.start(); const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500; f.Q.value = 1.2; const g = c.createGain(); g.gain.value = 0; const p = c.createStereoPanner ? c.createStereoPanner() : c.createGain(); mix.connect(sh).connect(f).connect(g).connect(p).connect(this.out); return { o, f, g, p, level };
+  }
+  setEngine(e, rpm, thr, vol, pan, dop = 1, voice = 1) { const t = this.c.currentTime, f = (34 + rpm * 168) * dop * voice; for (const [s, m] of e.o) s.frequency.setTargetAtTime(f * m * 1.5, t, .03); e.f.frequency.setTargetAtTime(260 + rpm * 1500 + thr * 1500 * (0.4 + rpm), t, .05); e.g.gain.setTargetAtTime(vol * e.level * (.10 + thr * .11 + rpm * .05), t, .05); if (e.p.pan) e.p.pan.setTargetAtTime(pan, t, .05); }
+  update(me, others, cam, right, crowd, quiet) {
+    if (!this.c) return; const t = this.c.currentTime, v = quiet ? .25 : 1; this.setEngine(this.eng[0], me.rpm, me.frozen ? me.throttle * .6 : me.throttle, v, 0, 1, me.spec.voice);
+    const near = others.map(c => ({ c, d: Math.hypot(c.p[0] - cam.x, c.p[2] - cam.z) })).sort((a, b) => a.d - b.d); for (let i = 0; i < 2; i++) { const n = near[i], e = this.eng[i + 1]; if (!n) { e.g.gain.setTargetAtTime(0, t, .1); continue; } const dx = (n.c.p[0] - cam.x) / (n.d + .1), dz = (n.c.p[2] - cam.z) / (n.d + .1), rel = (n.c.v[0] - me.v[0]) * dx + (n.c.v[2] - me.v[2]) * dz; this.setEngine(e, n.c.rpm, .7, v / (1 + n.d * n.d / 160), Math.max(-.9, Math.min(.9, dx * right.x + dz * right.z)), Math.max(.8, Math.min(1.25, 1 - rel / 330)), n.c.spec.voice); }
+    const on = me.contact.reduce((a, b) => a + b, 0) / 4, sl = (me.slip[0] + me.slip[1] + me.slip[2] + me.slip[3]) / 4, sp = me.speed; this.snow.g.gain.setTargetAtTime(v * on * Math.min(.5, sl * .55 + sp * .0022 + (SURF[me.surf[2]].sink > .04 ? sp * .006 : 0) + (me.surf[2] === 9 ? sp * .02 : 0)), t, .05); this.snow.fl.frequency.setTargetAtTime(700 + sp * 22 + (me.surf[2] === 1 || me.surf[2] === 9 ? 900 : 0), t, .08); this.grit.g.gain.setTargetAtTime(v * on * Math.min(.6, sp * (SURF[me.surf[2]].bump > .013 ? .016 : .010)), t, .06); this.wind.g.gain.setTargetAtTime(v * Math.min(.3, sp * sp * .00011 + (on ? 0 : .05)), t, .1); this.crowd.g.gain.setTargetAtTime(crowd * .12, t, .4);
+  }
+  beep(f, len = .16, vol = .22) { if (!this.c) return; const c = this.c, o = c.createOscillator(), g = c.createGain(), t = c.currentTime; o.type = 'square'; o.frequency.value = f; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + len); o.connect(g).connect(this.out); o.start(); o.stop(t + len); }
+  thump(k) { if (!this.c) return; const c = this.c, t = c.currentTime, o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(34, t + .2); g.gain.setValueAtTime(Math.min(.8, .25 + k * .5), t); g.gain.exponentialRampToValueAtTime(.001, t + .3); o.connect(g).connect(this.out); o.start(); o.stop(t + .32); const s = c.createBufferSource(), f = c.createBiquadFilter(), h = c.createGain(); s.buffer = this.noise; f.type = 'lowpass'; f.frequency.value = 900; h.gain.setValueAtTime(Math.min(.6, k * .5), t); h.gain.exponentialRampToValueAtTime(.001, t + .22); s.connect(f).connect(h).connect(this.out); s.start(0, Math.random()); s.stop(t + .25); }
+  mute() { this.on = !this.on; try { localStorage.setItem('fl-mute', this.on ? '0' : '1'); } catch {} if (this.c) this.out.gain.setTargetAtTime(this.on ? .8 : 0, this.c.currentTime, .05); return this.on; }
+  hush(q) { if (this.c) this.out.gain.setTargetAtTime(q || !this.on ? 0 : .8, this.c.currentTime, .05); }
+}
